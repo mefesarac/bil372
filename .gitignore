@@ -1,0 +1,5 @@
+# Üretilen veri (python3 data/generate_data.py ile yeniden üretilir)
+data/csv/
+__pycache__/
+*.pyc
+.venv/

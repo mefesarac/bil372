@@ -232,7 +232,7 @@
         <mxCell id="e_mt" parent="1" style="ellipse;whiteSpace=wrap;html=1;fontSize=11;strokeColor=#000000;fillColor=#ffffff;" value="midterm" vertex="1">
           <mxGeometry height="40" width="96" x="1137" y="1620" as="geometry" />
         </mxCell>
-        <mxCell id="e_lg" parent="1" style="ellipse;whiteSpace=wrap;html=1;fontSize=11;strokeColor=#000000;fillColor=#ffffff;" value="letter_grade" vertex="1">
+        <mxCell id="e_lg" parent="1" style="ellipse;whiteSpace=wrap;html=1;fontSize=11;dashed=1;strokeColor=#000000;fillColor=#ffffff;" value="letter_grade" vertex="1">
           <mxGeometry height="40" width="126" x="1481" y="1545" as="geometry" />
         </mxCell>
         <mxCell id="e_fn" parent="1" style="ellipse;whiteSpace=wrap;html=1;fontSize=11;strokeColor=#000000;fillColor=#ffffff;" value="final" vertex="1">

@@ -66,6 +66,22 @@ CREATE TABLE Prerequisite (
     FOREIGN KEY (prereq_course_id) REFERENCES Course(course_id) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB;
 
+-- MySQL rejects CHECK constraints on columns used by FK referential actions (error 3823).
+DELIMITER $$
+CREATE TRIGGER trg_prereq_no_self_ins BEFORE INSERT ON Prerequisite FOR EACH ROW
+BEGIN
+    IF NEW.course_id = NEW.prereq_course_id THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Bir ders kendi önkoşulu olamaz.';
+    END IF;
+END$$
+CREATE TRIGGER trg_prereq_no_self_upd BEFORE UPDATE ON Prerequisite FOR EACH ROW
+BEGIN
+    IF NEW.course_id = NEW.prereq_course_id THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Bir ders kendi önkoşulu olamaz.';
+    END IF;
+END$$
+DELIMITER ;
+
 CREATE TABLE Semester (
     semester_id INT AUTO_INCREMENT PRIMARY KEY,
     year SMALLINT NOT NULL,

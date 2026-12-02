@@ -10,7 +10,7 @@ Table Faculty {
 Table Department {
   dept_id int [pk, increment]
   name varchar(100) [not null, unique]
-  faculty_id int [not null, ref: > Faculty.faculty_id]
+  faculty_id int [not null]
 }
 
 Table Person {
@@ -24,18 +24,18 @@ Table Person {
 }
 
 Table Student {
-  person_id int [pk, ref: - Person.person_id]
+  person_id int [pk]
   student_no char(9) [not null, unique]
-  dept_id int [not null, ref: > Department.dept_id]
+  dept_id int [not null]
   enroll_year smallint [not null]
   status varchar(15) [not null, default: 'ACTIVE']
   gpa decimal(3,2)
-  advisor_id int [ref: > Instructor.person_id]
+  advisor_id int
 }
 
 Table Instructor {
-  person_id int [pk, ref: - Person.person_id]
-  dept_id int [not null, ref: > Department.dept_id]
+  person_id int [pk]
+  dept_id int [not null]
   title varchar(30) [not null]
   office varchar(30)
   hire_date date [not null]
@@ -47,15 +47,16 @@ Table Course {
   name varchar(120) [not null]
   credits tinyint [not null]
   ects tinyint [not null]
-  dept_id int [not null, ref: > Department.dept_id]
+  dept_id int [not null]
 }
 
 Table Prerequisite {
-  course_id int [ref: > Course.course_id]
-  prereq_course_id int [ref: > Course.course_id]
+  course_id int [not null]
+  prereq_course_id int [not null]
   indexes {
     (course_id, prereq_course_id) [pk]
   }
+  Note: 'course_id <> prereq_course_id: trg_prereq_no_self_ins / trg_prereq_no_self_upd'
 }
 
 Table Semester {
@@ -71,9 +72,9 @@ Table Semester {
 
 Table Section {
   section_id int [pk, increment]
-  course_id int [not null, ref: > Course.course_id]
-  semester_id int [not null, ref: > Semester.semester_id]
-  instructor_id int [ref: > Instructor.person_id]
+  course_id int [not null]
+  semester_id int [not null]
+  instructor_id int
   section_no tinyint [not null]
   quota smallint [not null]
   enrolled_count smallint [not null, default: 0]
@@ -95,8 +96,8 @@ Table Classroom {
 
 Table ScheduleSlot {
   slot_id int [pk, increment]
-  section_id int [not null, ref: > Section.section_id]
-  room_id int [not null, ref: > Classroom.room_id]
+  section_id int [not null]
+  room_id int [not null]
   day_of_week tinyint [not null]
   start_time time [not null]
   end_time time [not null]
@@ -107,11 +108,11 @@ Table ScheduleSlot {
 
 Table Enrollment {
   enrollment_id int [pk, increment]
-  student_id int [not null, ref: > Student.person_id]
-  section_id int [not null, ref: > Section.section_id]
+  student_id int [not null]
+  section_id int [not null]
   enroll_date datetime [not null]
   status varchar(10) [not null, default: 'PENDING']
-  approved_by int [ref: > Instructor.person_id]
+  approved_by int
   approved_at datetime
   midterm decimal(5,2)
   final decimal(5,2)
@@ -124,7 +125,7 @@ Table Enrollment {
 
 Table Attendance {
   attendance_id bigint [pk, increment]
-  enrollment_id int [not null, ref: > Enrollment.enrollment_id]
+  enrollment_id int [not null]
   att_date date [not null]
   is_present boolean [not null]
   indexes {
@@ -134,8 +135,37 @@ Table Attendance {
 
 Table AppUser {
   user_id int [pk, increment]
-  person_id int [not null, unique, ref: - Person.person_id]
+  person_id int [not null, unique]
   username varchar(50) [not null, unique]
   password_hash varchar(255) [not null]
   role varchar(10) [not null]
 }
+
+Ref: Department.faculty_id > Faculty.faculty_id [delete: restrict, update: cascade]
+
+Ref: Student.person_id - Person.person_id [delete: cascade, update: cascade]
+Ref: Student.dept_id > Department.dept_id [delete: restrict, update: cascade]
+Ref: Student.advisor_id > Instructor.person_id [delete: set null, update: cascade]
+
+Ref: Instructor.person_id - Person.person_id [delete: cascade, update: cascade]
+Ref: Instructor.dept_id > Department.dept_id [delete: restrict, update: cascade]
+
+Ref: Course.dept_id > Department.dept_id [delete: restrict, update: cascade]
+
+Ref: Prerequisite.course_id > Course.course_id [delete: cascade, update: cascade]
+Ref: Prerequisite.prereq_course_id > Course.course_id [delete: cascade, update: cascade]
+
+Ref: Section.course_id > Course.course_id [delete: cascade, update: cascade]
+Ref: Section.semester_id > Semester.semester_id [delete: restrict, update: cascade]
+Ref: Section.instructor_id > Instructor.person_id [delete: set null, update: cascade]
+
+Ref: ScheduleSlot.section_id > Section.section_id [delete: cascade, update: cascade]
+Ref: ScheduleSlot.room_id > Classroom.room_id [delete: restrict, update: cascade]
+
+Ref: Enrollment.student_id > Student.person_id [delete: cascade, update: cascade]
+Ref: Enrollment.section_id > Section.section_id [delete: cascade, update: cascade]
+Ref: Enrollment.approved_by > Instructor.person_id [delete: set null, update: cascade]
+
+Ref: Attendance.enrollment_id > Enrollment.enrollment_id [delete: cascade, update: cascade]
+
+Ref: AppUser.person_id - Person.person_id [delete: cascade, update: cascade]

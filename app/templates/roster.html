@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<form method="get" class="toolbar">
+    <label>Yoklama tarihi <input type="date" name="day" value="{{ day }}" min="{{ section.start_date }}"
+        max="{{ [section.end_date, section.today]|min }}" required></label>
+    <button>Tarihi göster</button>
+    <a href="{{ url_for('roster', section_id=section_id, day=day, format='csv') }}">Sınıf listesini indir (CSV)</a>
+</form>
+{% if rows %}
+<form id="attendance-form" method="post" action="{{ url_for('mark_attendance', section_id=section_id) }}">
+    {{ csrf_field() }}<input type="hidden" name="day" value="{{ day }}">
+</form>
+<div class="table-frame">
+<table>
+    <thead><tr><th>Numara</th><th>Öğrenci</th><th>Durum</th><th>Not girişi</th><th>Harf notu</th><th>Yoklama</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+    {% set eligible = row.status in ('APPROVED', 'COMPLETED') %}
+    <tr>
+        <td>{{ row.student_no }}</td><td>{{ row.first_name }} {{ row.last_name }}</td><td>{{ statuses[row.status] }}</td>
+        <td>
+        {% if eligible %}
+            <form method="post" class="grade-form" action="{{ url_for('grade', section_id=section_id, entry_id=row.enrollment_id) }}">
+                {{ csrf_field() }}<input type="hidden" name="day" value="{{ day }}">
+                <label>Vize <input name="midterm" type="number" min="0" max="100" step="0.01" required value="{{ row.midterm if row.midterm is not none else '' }}"></label>
+                <label>Final <input name="final" type="number" min="0" max="100" step="0.01" required value="{{ row.final if row.final is not none else '' }}"></label>
+                <button>Kaydet</button>
+            </form>
+        {% else %}—{% endif %}
+        </td>
+        <td>{{ row.letter_grade or '—' }}</td>
+        <td>
+        {% if eligible %}
+            <select name="mark_{{ row.enrollment_id }}" form="attendance-form" aria-label="{{ row.student_no }} yoklama">
+                <option value="">Seçilmedi</option>
+                <option value="1"{% if row.is_present == 1 %} selected{% endif %}>Var</option>
+                <option value="0"{% if row.is_present == 0 %} selected{% endif %}>Yok</option>
+            </select>
+        {% else %}—{% endif %}
+        </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% if rows|rejectattr('status', 'equalto', 'PENDING')|list %}
+<p><button form="attendance-form">Yoklamayı kaydet</button></p>
+{% endif %}
+{% else %}
+<p class="notice">Bu şubede kayıtlı öğrenci yok.</p>
+{% endif %}
+{% endblock %}

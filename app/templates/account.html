@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+{% if mode == 'profile' %}
+<dl class="details">
+    <div><dt>Öğrenci numarası</dt><dd>{{ profile.student_no }}</dd></div>
+    <div><dt>Bölüm</dt><dd>{{ profile.department }}</dd></div>
+    <div><dt>Danışman</dt><dd>{{ profile.advisor or '—' }}</dd></div>
+    <div><dt>Doğum tarihi</dt><dd>{{ profile.birth_date }}</dd></div>
+</dl>
+{% endif %}
+<form method="post" class="panel form-stack">
+    {{ csrf_field() }}
+    {% if mode == 'login' %}
+    <label>Kullanıcı adı <input name="username" autocomplete="username" maxlength="50" required autofocus></label>
+    <label>Şifre <input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+    <button>Giriş yap</button>
+    {% elif mode == 'password' %}
+    <label>Mevcut şifre <input type="password" name="current" maxlength="128" autocomplete="current-password" required></label>
+    <label>Yeni şifre <input type="password" name="new" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+    <button>Şifreyi güncelle</button>
+    {% else %}
+    <label>Ad <input name="first_name" value="{{ profile.first_name }}" maxlength="50" required></label>
+    <label>Soyad <input name="last_name" value="{{ profile.last_name }}" maxlength="50" required></label>
+    <label>E-posta <input name="email" type="email" value="{{ profile.email }}" maxlength="120" required></label>
+    <label>Telefon <input name="phone" type="tel" value="{{ profile.phone or '' }}" maxlength="20"></label>
+    <button>Profili kaydet</button>
+    {% endif %}
+</form>
+{% endblock %}

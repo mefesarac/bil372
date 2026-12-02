@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }} · UBS</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% macro csrf_field() -%}
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+{%- endmacro %}
+{% set statuses = {'PENDING':'Onay bekliyor', 'APPROVED':'Onaylandı', 'REJECTED':'Reddedildi',
+                  'DROPPED':'Silindi', 'COMPLETED':'Tamamlandı'} %}
+<header class="top">
+    <a class="brand" href="{{ url_for('index') }}">Üniversite Bilgi Sistemi</a>
+    {% if g.user %}
+        <span class="account">{{ g.user.first_name }} {{ g.user.last_name }}</span>
+        <a href="{{ url_for('password') }}">Şifre değiştir</a>
+        <form method="post" action="{{ url_for('logout') }}">{{ csrf_field() }}<button class="quiet">Çıkış</button></form>
+    {% endif %}
+</header>
+{% if nav %}
+<nav class="navigation" aria-label="Ana menü">
+    {% for endpoint, label in nav %}
+        {% set active = request.endpoint == endpoint or (endpoint == 'definitions' and request.endpoint == 'catalog')
+             or (endpoint == 'teaching' and request.endpoint == 'roster') %}
+        <a href="{{ url_for(endpoint) }}"{% if active %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+</nav>
+{% endif %}
+<main class="{% if not g.user %}guest{% endif %}">
+    <h1>{{ title }}</h1>
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+        <p class="notice {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+</main>
+</body>
+</html>

@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block content %}
+{% if mode in ('register', 'users') %}
+<form method="get" class="toolbar">
+    <label>{{ 'Ders adı veya kodu' if mode == 'register' else 'Soyadı veya kişi ID' }}
+        <input name="q" value="{{ search }}" maxlength="120">
+    </label>
+    <button>Ara</button>
+</form>
+{% elif mode == 'transcript' %}
+<p class="summary">AGNO <strong>{{ gpa if gpa is not none else '—' }}</strong></p>
+{% elif mode == 'reports' %}
+<form method="get" class="toolbar panel">
+    <label>Rapor
+        <select name="report">
+        {% for code, label in reports.items() %}
+            <option value="{{ code }}"{% if report == code %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+        </select>
+    </label>
+    <label>Dönem
+        <select name="semester">
+            <option value="">Varsayılan dönem</option>
+            {% for term in semesters %}
+            <option value="{{ term.semester_id }}"{% if term.semester_id == semester and request.args.get('semester') %} selected{% endif %}>{{ term.year }} {{ term.term }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label>Bölüm
+        <select name="department">
+            <option value="">Varsayılan bölüm</option>
+            {% for row in departments %}
+            <option value="{{ row.dept_id }}"{% if row.dept_id == department and request.args.get('department') %} selected{% endif %}>{{ row.name }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label>D5 öğrenci no <input name="student" maxlength="9" value="{{ student_no }}"></label>
+    <button>Göster</button>
+</form>
+{% endif %}
+{% if mode == 'users' %}
+<details class="panel">
+    <summary>Kullanıcı ekle</summary>
+    <form method="post" class="toolbar">
+        {{ csrf_field() }}
+        <label>Kişi ID <input name="person_id" type="number" min="1" required></label>
+        <label>Kullanıcı adı <input name="username" maxlength="50" required></label>
+        <label>Başlangıç şifresi <input name="password" type="password" minlength="8" maxlength="128" required></label>
+        <label>Rol <select name="role" required><option value="student">Öğrenci</option>
+            <option value="instructor">Öğretim elemanı</option><option value="admin">Yönetici</option></select>
+        </label>
+        <button>Kullanıcıyı oluştur</button>
+    </form>
+</details>
+{% endif %}
+{% set hidden = ('section_id', 'enrollment_id', 'status', 'available') if mode in ('register', 'teaching', 'advising') else () %}
+{% if rows %}
+<div class="table-frame">
+<table>
+    <thead><tr>
+        {% for name in rows[0] if name not in hidden %}<th scope="col">{{ name.replace('_', ' ')|capitalize }}</th>{% endfor %}
+        {% if mode == 'register' %}<th scope="col">Durum</th>{% endif %}
+        {% if hidden %}<th scope="col">İşlem</th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for row in rows %}
+    <tr>
+        {% for name, value in row.items() if name not in hidden %}<td>{{ value if value is not none else '—' }}</td>{% endfor %}
+        {% if mode == 'register' %}
+        <td>{{ statuses.get(row.status, 'Açık' if row.available else 'Dolu') }}</td>
+        <td>
+            {% if row.status in ('PENDING', 'APPROVED') %}
+                <form method="post" action="{{ url_for('registration_change', section_id=row.section_id, action='sil') }}">
+                    {{ csrf_field() }}<button class="quiet">Kaydı sil</button>
+                </form>
+            {% elif not row.status and row.available %}
+                <form method="post" action="{{ url_for('registration_change', section_id=row.section_id, action='ekle') }}">
+                    {{ csrf_field() }}<button>Kayıt ol</button>
+                </form>
+            {% endif %}
+        </td>
+        {% elif mode == 'teaching' %}
+        <td><a href="{{ url_for('roster', section_id=row.section_id) }}">Sınıf listesi</a></td>
+        {% elif mode == 'advising' %}
+        <td><div class="actions">
+            {% for action, label in [('onayla', 'Onayla'), ('reddet', 'Reddet')] %}
+            <form method="post" action="{{ url_for('decision', entry_id=row.enrollment_id, action=action) }}">
+                {{ csrf_field() }}<button{% if action == 'reddet' %} class="quiet"{% endif %}>{{ label }}</button>
+            </form>
+            {% endfor %}
+        </div></td>
+        {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% else %}
+<p class="notice">Gösterilecek kayıt yok.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<nav class="tabs" aria-label="Tanım türleri">
+{% for item, config in catalogs.items() %}
+    <a href="{{ url_for('catalog', key=item) }}"{% if item == key %} aria-current="page"{% endif %}>{{ config[0] }}</a>
+{% endfor %}
+</nav>
+<section class="panel">
+    <h2>{{ 'Kaydı düzenle' if edit else ('Şube aç' if key == 'section' else 'Yeni kayıt') }}</h2>
+    <form method="post" class="toolbar">
+        {{ csrf_field() }}
+        {% for column, label, kind, _ in fields %}
+        <label>{{ label }}
+            {% if kind in ('select', 'optional') %}
+            <select name="{{ column }}"{% if kind == 'select' %} required{% endif %}>
+                <option value="">{{ 'Atanmamış' if kind == 'optional' else 'Seçin' }}</option>
+                {% for value, name in options[column].items() %}
+                <option value="{{ value }}"{% if edit.get(column) == value %} selected{% endif %}>{{ name }}</option>
+                {% endfor %}
+            </select>
+            {% else %}
+            <input name="{{ column }}" type="{{ kind }}" value="{{ edit.get(column, '') }}"
+                {% if kind == 'number' %} min="1"{% endif %} required>
+            {% endif %}
+        </label>
+        {% endfor %}
+        <button name="action" value="save">Kaydet</button>
+        {% if edit and key != 'section' %}<button class="quiet danger" name="action" value="delete" formnovalidate>Sil</button>{% endif %}
+        {% if edit %}<a href="{{ url_for('catalog', key=key, page=page) }}">İptal</a>{% endif %}
+    </form>
+</section>
+{% if rows %}
+<div class="table-frame">
+<table>
+    <thead><tr>{% for _, label, _, _ in fields %}<th>{{ label }}</th>{% endfor %}
+    {% if key == 'section' %}<th>Kayıtlı</th>{% endif %}<th>İşlem</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+    <tr>
+        {% for column, _, kind, _ in fields %}
+            <td>{{ options[column].get(row[column], '—') if column in options else row[column] }}</td>
+        {% endfor %}
+        {% if key == 'section' %}<td>{{ row.enrolled_count }}</td>{% endif %}
+        <td><a href="{{ url_for('catalog', key=key, edit=row[pk], page=page) }}">Düzenle</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% else %}<p class="notice">Gösterilecek kayıt yok.</p>{% endif %}
+{% if page > 1 or more %}
+<nav class="tabs" aria-label="Sayfalama">
+    {% if page > 1 %}<a href="{{ url_for('catalog', key=key, page=page-1) }}">Önceki sayfa</a>{% endif %}
+    <span>Sayfa {{ page }}</span>
+    {% if more %}<a href="{{ url_for('catalog', key=key, page=page+1) }}">Sonraki sayfa</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

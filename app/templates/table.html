@@ -14,7 +14,7 @@
     <label>Rapor
         <select name="report">
         {% for code, label in reports.items() %}
-            <option value="{{ code }}"{% if report == code %} selected{% endif %}>{{ label }}</option>
+            <option value="{{ code }}"{% if report == code %} selected{% endif %}>{{ code }} · {{ label }}</option>
         {% endfor %}
         </select>
     </label>
@@ -58,7 +58,7 @@
 <div class="table-frame">
 <table>
     <thead><tr>
-        {% for name in rows[0] if name not in hidden %}<th scope="col">{{ name.replace('_', ' ')|capitalize }}</th>{% endfor %}
+        {% for name in rows[0] if name not in hidden %}<th scope="col">{{ name if name != name|lower else name.replace('_', ' ')|capitalize }}</th>{% endfor %}
         {% if mode == 'register' %}<th scope="col">Durum</th>{% endif %}
         {% if hidden %}<th scope="col">İşlem</th>{% endif %}
     </tr></thead>

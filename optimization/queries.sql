@@ -61,7 +61,7 @@ WHERE s.status = 'ACTIVE'
 ORDER BY d.name, s.gpa DESC;
 
 -- (b) Aynı sorgu türetilmiş tablo ile: bölüm ortalamaları bir kez hesaplanır.
---     Karşılaştırma için bkz. optimization/benchmark.py (D3a / D3b)
+--     Karşılaştırma için bkz. optimization/benchmark.py ve RESULTS.md (S11). Uygulama bu biçimi çalıştırır.
 SELECT s.student_no, p.first_name, p.last_name, d.name AS bolum, s.gpa
 FROM Student s
 JOIN (SELECT dept_id, AVG(gpa) AS ort FROM Student GROUP BY dept_id) da
@@ -154,16 +154,11 @@ HAVING COUNT(*) >= 20
 ORDER BY basarisizlik_yuzde DESC
 LIMIT 10;
 
--- R4. Öğretim elemanı ders yükü raporu (güncel dönem)
-SELECT p.first_name, p.last_name, i.title, d.name AS bolum,
-       COUNT(s.section_id) AS sube, COALESCE(SUM(c.credits), 0) AS toplam_kredi,
-       COALESCE(SUM(s.enrolled_count), 0) AS toplam_ogrenci
-FROM Instructor i
-JOIN Person p     ON p.person_id = i.person_id
-JOIN Department d ON d.dept_id   = i.dept_id
-LEFT JOIN Section s ON s.instructor_id = i.person_id AND s.semester_id = @sem_id
-LEFT JOIN Course  c ON c.course_id = s.course_id
-GROUP BY i.person_id, p.first_name, p.last_name, i.title, d.name
+-- R4. Öğretim elemanı ders yükü raporu (güncel dönem), v_instructor_load görünümü üzerinden
+SELECT first_name, last_name, title, department AS bolum,
+       sections AS sube, total_credits AS toplam_kredi, total_students AS toplam_ogrenci
+FROM v_instructor_load
+WHERE semester_id = @sem_id
 ORDER BY toplam_kredi DESC, sube DESC
 LIMIT 20;
 

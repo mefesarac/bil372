@@ -1,5 +1,9 @@
 Project UBS {
   database_type: 'MySQL'
+  Note: '''
+  Görünümler (views.sql): v_transcript, v_section_roster, v_instructor_load, v_attendance_summary.
+  Roller ve sütun düzeyindeki yetkiler (security.sql): ubs_student, ubs_instructor, ubs_admin.
+  '''
 }
 
 Table Faculty {
@@ -62,7 +66,7 @@ Table Prerequisite {
 Table Semester {
   semester_id int [pk, increment]
   year smallint [not null]
-  term varchar(5) [not null]
+  term varchar(5) [not null, note: 'GÜZ, BAHAR veya YAZ']
   start_date date [not null]
   end_date date [not null]
   indexes {

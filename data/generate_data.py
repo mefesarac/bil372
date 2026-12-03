@@ -210,12 +210,12 @@ def semesters_list(first_year, last_year):
         if y > first_year:
             sems.append((y, "BAHAR", date(y, 2, 9), date(y, 6, 12)))
             sems.append((y, "YAZ", date(y, 7, 6), date(y, 8, 21)))
-        sems.append((y, "GUZ", date(y, 9, 21), date(y + 1, 1, 15)))
+        sems.append((y, "GÜZ", date(y, 9, 21), date(y + 1, 1, 15)))
     return sems
 
 
 def academic_year(year, term):
-    return year if term == "GUZ" else year - 1
+    return year if term == "GÜZ" else year - 1
 
 
 # --------------------------------------------------------------------------
@@ -434,7 +434,7 @@ class Generator:
                 instrs = self.instr_by_dept[self.courses[c]["dept"]]
                 instr = rng.choice(instrs) if rng.random() < 0.98 else None
                 self.sections[sid] = {"course": c, "sem": sem, "quota": quota, "instr": instr,
-                                      "days": []}
+                                      "days": [], "cells": set()}
                 sec_rows.append([sid, c, sem["id"], instr if instr else NULL, sec_no[c], quota, 0])
 
                 # Haftalık program: 1 veya 2 oturum, her biri 1-3 saat
@@ -468,6 +468,7 @@ class Generator:
                     slot_rows.append((slot_id, sid, room, day, f"{h:02d}:30:00",
                                       f"{h + dur:02d}:20:00"))
                     self.sections[sid]["days"].append(day)
+                    self.sections[sid]["cells"].update((day, h + k) for k in range(dur))
         self.sec_rows = sec_rows
         self.tables["ScheduleSlot"] = (["slot_id", "section_id", "room_id", "day_of_week",
                                         "start_time", "end_time"], slot_rows)
@@ -479,6 +480,7 @@ class Generator:
         enr_rows, att_rows = [], []
         self.taken = {p: set() for p in self.students}       # alınan dersler
         load = {}                                              # (pid, sem) -> ders sayısı
+        busy = {}                                              # (pid, sem) -> dolu (gün, saat)
         completed = {p: [] for p in self.students}            # (credits, point)
         att_sem_ids = {s["id"] for s in self.semesters[-self.a.attendance_semesters:]} \
             if self.a.attendance_semesters > 0 else set()
@@ -521,6 +523,8 @@ class Generator:
                 def try_add(p):
                     if p in chosen or c in self.taken[p] or load.get((p, sem["id"]), 0) >= cap:
                         return False
+                    if busy.get((p, sem["id"]), set()) & s["cells"]:  # ders saati çakışması
+                        return False
                     chosen.add(p)
                     return True
 
@@ -540,6 +544,7 @@ class Generator:
                     st = self.students[p]
                     self.taken[p].add(c)
                     load[(p, sem["id"])] = load.get((p, sem["id"]), 0) + 1
+                    busy.setdefault((p, sem["id"]), set()).update(s["cells"])
                     eid += 1
                     edate = datetime.combine(sem["start"] - timedelta(days=rng.randint(1, 10)),
                                              datetime.min.time()) + timedelta(minutes=rng.randint(480, 1380))

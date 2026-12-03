@@ -68,7 +68,16 @@ UNION ALL SELECT 'Aynı dersi aynı dönemde iki şubeden alma', COUNT(*)
         JOIN Section x ON x.section_id = e.section_id
         GROUP BY e.student_id, x.course_id, x.semester_id HAVING COUNT(*) > 1) t
 UNION ALL SELECT 'Not aralığı dışı', COUNT(*) FROM Enrollment
-  WHERE midterm NOT BETWEEN 0 AND 100 OR final NOT BETWEEN 0 AND 100;
+  WHERE midterm NOT BETWEEN 0 AND 100 OR final NOT BETWEEN 0 AND 100
+UNION ALL SELECT 'Aynı dönemde ders saati çakışması', COUNT(*)
+  FROM Enrollment e1
+  JOIN Enrollment e2 ON e2.student_id = e1.student_id AND e2.enrollment_id > e1.enrollment_id
+  JOIN Section s1 ON s1.section_id = e1.section_id
+  JOIN Section s2 ON s2.section_id = e2.section_id AND s2.semester_id = s1.semester_id
+  JOIN ScheduleSlot t1 ON t1.section_id = e1.section_id
+  JOIN ScheduleSlot t2 ON t2.section_id = e2.section_id AND t2.day_of_week = t1.day_of_week
+   AND t1.start_time < t2.end_time AND t2.start_time < t1.end_time
+  WHERE e1.status NOT IN ('REJECTED', 'DROPPED') AND e2.status NOT IN ('REJECTED', 'DROPPED');
 
 -- Dağılımlara göz atmak için özet
 SELECT status, COUNT(*) FROM Enrollment GROUP BY status;

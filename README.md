@@ -2,34 +2,92 @@
 
 ## Yerel kurulum
 
-Python 3.10+ ve MySQL 8.0.16+ gerekir. Komutları depo kökünden çalıştırın.
+Gerekenler:
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
+- Python 3.10+
+- MySQL 8.0.16+ (MySQL 8.4.11 ile test edildi)
+- [MySQL Connector/ODBC](https://dev.mysql.com/downloads/connector/odbc/) 8.0+ Unicode sürücüsü (26.10 ile test edildi)
+
+Uygulama veritabanına ODBC (`pyodbc`) ile bağlanır. Kurulu sürücü adını görmek için `python -c "import pyodbc; print(pyodbc.drivers())"` çalıştırın. Adı `MySQL ODBC … Unicode Driver` olan sürücü otomatik seçilir; başka bir ad için `UBS_ODBC_DRIVER` ayarlanır. Veri üretme, yükleme ve ölçüm betikleri `mysql-connector-python` kullanır.
+
+Komutlar Windows PowerShell içindir ve depo kökünden çalıştırılır.
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install -r app/requirements.txt -r data/requirements.txt
 ```
 
-MySQL yönetici oturumunda boş bir veritabanı ve uygulama hesabı oluşturun. Örnekteki parolanın yerine kendi parolanızı yazın.
+### Tek komutla kurulum
+
+```powershell
+python setup_db.py --run
+```
+
+Betik root parolasını ve `ubs_app` parolasını sorar. `ubs_app` hesabı yoksa oluşturulur, varsa parolası güncellenir. Ardından aşağıdaki 1. ve 2. adımları sırasıyla yapar ve her adımı denetler. `ubs` veritabanı zaten varsa silmeden önce onay ister. Varsayılan ölçekte kurulum yaklaşık 30 saniye sürer.
+
+`--run` seçeneği, kurulumdan sonra uygulamayı aynı pencerede başlatır. Diğer seçenekler:
+
+| Seçenek | Anlamı |
+|---|---|
+| `--scale 0.1` | Hızlı deneme için verinin onda biri |
+| `--skip-data` | Yalnızca şema, görünümler ve yetkiler |
+| `--port`, `--host`, `--root-user` | Varsayılan dışı sunucu veya yönetici hesabı |
+| `--yes` | Mevcut veritabanını sormadan sil |
+
+`mysql` istemcisi PATH'te yoksa `C:\Program Files\MySQL\MySQL Server *\bin` klasöründe aranır. `MYSQL_PWD` ve `UBS_DB_PASSWORD` ortam değişkenleri tanımlıysa parolalar sorulmaz.
+
+Elle kurmak isterseniz aşağıdaki adımları izleyin. `mysql` PATH'te yoksa önce şunu çalıştırın:
+
+```powershell
+$env:PATH += ";C:\Program Files\MySQL\MySQL Server 8.4\bin"
+```
+
+### 1. Veritabanı, şema ve yetkiler
+
+`mysql -u root -p` ile yönetici oturumu açın. Örnekteki parolanın yerine kendi parolanızı yazın.
 
 ```sql
 CREATE DATABASE ubs CHARACTER SET utf8mb4;
 CREATE USER 'ubs_app'@'127.0.0.1' IDENTIFIED BY 'kendi-parolaniz';
-GRANT SELECT, INSERT, UPDATE, DELETE ON ubs.* TO 'ubs_app'@'127.0.0.1';
+USE ubs;
+source schemas/relational/schema.sql
+source schemas/relational/views.sql
+source schemas/relational/security.sql
+SHOW FULL TABLES;
 ```
 
-```bash
-mysql -u root -p ubs < schemas/relational/schema.sql
-python data/generate_data.py --scale 0.1
-read -rs -p 'MySQL uygulama hesabı parolası: ' UBS_DB_PASSWORD
-export UBS_DB_PASSWORD
-printf '\n'
-MYSQL_PWD="$UBS_DB_PASSWORD" python data/load_data.py --host 127.0.0.1 --user ubs_app --database ubs
-mysql -h 127.0.0.1 -u ubs_app -p ubs < data/verify_data.sql
+`SHOW FULL TABLES` 14 tablo (`BASE TABLE`) ve 4 görünüm (`VIEW`) listelemelidir.
+
+`security.sql` dosyası `ubs_app` hesabının var olmasını bekler. Bu hesap doğrudan yalnızca giriş ekranının okuduğu sütunları görür. Diğer yetkiler `ubs_student`, `ubs_instructor` ve `ubs_admin` rollerindedir. Uygulama her istekte oturumdaki kullanıcının rolünü `SET ROLE` ile etkinleştirir.
+
+### 2. Veri üretimi, yükleme ve doğrulama
+
+Yükleme ve doğrulama root ile yapılır. `ubs_app` hesabının tablolara toplu yazma yetkisi yoktur.
+
+```powershell
+python data/generate_data.py
+$env:MYSQL_PWD = [Net.NetworkCredential]::new('', (Read-Host 'MySQL root parolası' -AsSecureString)).Password
+python data/load_data.py --user root --method load-data
+mysql -u root -p ubs -e "source data/verify_data.sql"
+mysql -u root -p ubs -e "source optimization/indexes.sql"
+Remove-Item Env:MYSQL_PWD
+```
+
+- Varsayılan ölçek, final raporundaki ölçümlerin hacmidir (~321 bin Enrollment, ~1,24 milyon Attendance, ~1,6 milyon satır). Hızlı deneme için `--scale 0.1` kullanılabilir.
+- `--method load-data`, sunucuda `local_infile` açık olmalıdır (`SET GLOBAL local_infile = 1;`). Kapalıysa bu seçeneği kaldırın; `executemany` kullanılır.
+- `verify_data.sql` çıktısındaki ilk tablonun tüm `hata` değerleri 0 olmalıdır.
+
+### 3. Uygulama
+
+```powershell
+$env:UBS_DB_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'ubs_app parolası' -AsSecureString)).Password
 python -m flask --app app.web run
 ```
 
-Arayüz [http://127.0.0.1:5000](http://127.0.0.1:5000) adresinde açılır. Varsayılan veritabanı ayarları `ubs_app@127.0.0.1:3306/ubs`. İhtiyaç halinde `UBS_DB_HOST`, `UBS_DB_PORT`, `UBS_DB_USER`, `UBS_DB_NAME` veya `UBS_DB_SOCKET` ile değiştirilebilir. Birden çok uygulama sürecinde aynı güçlü `UBS_SECRET_KEY` değerini kullanın. HTTPS üzerinde `UBS_SECURE_COOKIE=1` ayarlayın.
+Arayüz [http://127.0.0.1:5000](http://127.0.0.1:5000) adresinde açılır. Varsayılan bağlantı ayarları `ubs_app@127.0.0.1:3306/ubs`. Gerekirse `UBS_DB_HOST`, `UBS_DB_PORT`, `UBS_DB_USER`, `UBS_DB_NAME`, `UBS_DB_SOCKET` ve `UBS_ODBC_DRIVER` ile değiştirilebilir. Birden çok uygulama sürecinde aynı güçlü `UBS_SECRET_KEY` değerini kullanın. HTTPS üzerinde `UBS_SECURE_COOKIE=1` ayarlayın.
+
+macOS veya Linux'ta aynı adımlar geçerlidir. Ortam değişkenleri `export` ile tanımlanır ve unixODBC ile MySQL Connector/ODBC kurulmalıdır.
 
 ## Demo
 
@@ -46,12 +104,26 @@ JOIN Enrollment e ON e.student_id = s.person_id AND e.status = 'PENDING'
 WHERE u.role = 'instructor' GROUP BY u.username ORDER BY bekleyen_kayit DESC LIMIT 5;
 ```
 
-- Öğrenci açık şubeye başvurur. Başvuru bir kontenjan ayırır. Aynı dönemde aynı derse ikinci başvuru ve geçilmemiş önkoşul engellenir. Öğrenci yoklama alınmadan önce bekleyen veya onaylı kaydını silebilir.
-- Danışman bekleyen kaydı onaylar veya reddeder. Ret kontenjanı serbest bırakır. Şubenin öğretim elemanı sınıf listesini CSV olarak alır, yoklama ve not girer. Not kaydı ve kredi ağırlıklı AGNO hesabı tek transaction içinde güncellenir.
-- Yönetici tanımları düzenler, şube açar, kişi kayıtlarına kullanıcı hesabı tanımlar ve beş yönetim raporu ile beş demo sorgusunu çalıştırır.
-- Ders kaydı ve danışmanlık, İstanbul saatine göre tarih aralığı bugünle kesişen en yeni dönem için açıktır. Sentetik verinin son dönemi varsayılan olarak 2026 GÜZ'dür. Demoyu daha sonra kurarken üreticinin `--last-year` seçeneğini ve dönem tarihlerini kontrol edin.
+- Öğrenci açık şubeye başvurur. Başvuru bir kontenjan ayırır. Şu başvurular engellenir:
+  - aynı dönemde aynı derse ikinci başvuru,
+  - geçilmemiş önkoşul,
+  - bekleyen veya onaylı bir dersle saat çakışması.
+
+  Öğrenci yoklama alınmadan önce bekleyen veya onaylı kaydını silebilir.
+- Danışman bekleyen kaydı onaylar veya reddeder. Ret kontenjanı serbest bırakır.
+- Şubenin öğretim elemanı sınıf listesini CSV olarak alır, yoklama ve not girer. Not kaydı ve kredi ağırlıklı AGNO hesabı tek transaction içinde güncellenir.
+- Yönetici tanımları düzenler, şube açar ve kişi kayıtlarına kullanıcı hesabı tanımlar. Ayrıca beş yönetim raporu ile beş demo sorgusunu çalıştırır.
+- Ders kaydı ve danışmanlık yalnızca güncel dönem için açıktır. Güncel dönem, tarih aralığı bugünü (İstanbul saati) kapsayan en yeni dönemdir. Sentetik verinin son dönemi varsayılan olarak 2026 GÜZ'dür. Demoyu daha sonra kurarken üreticinin `--last-year` seçeneğini ve dönem tarihlerini kontrol edin.
 - SQL optimizasyon komutları ve büyük veriyle ölçüm için [optimizasyon rehberine](optimization/README.md) bakın.
 
 ## Şema uyumu
 
-`schema.sql`, uygulama ve veri yükleyicisi için çalıştırılabilir InnoDB şemasıdır. Uygulama rollerini oturum ve kayıt sahipliği üzerinden denetler. Katalogda bağlı şubesi olan dersin silinmesi ve kredisinin değiştirilmesi, geçmiş transkripti ve AGNO'yu korumak için engellenir.
+- `schema.sql`, uygulama ve veri yükleyicisi için çalıştırılabilir InnoDB şemasıdır.
+- `views.sql` dört görünüm tanımlar:
+  - `v_transcript`: transkript,
+  - `v_section_roster`: sınıf listesi,
+  - `v_instructor_load`: öğretim elemanı yükü, rapor R4,
+  - `v_attendance_summary`: devamsızlık özeti.
+- `security.sql` rolleri ve sütun düzeyindeki yetkileri tanımlar. Örneğin öğrenci rolü `Student.gpa` ve `Enrollment.letter_grade` alanlarını değiştiremez. `Person.national_id` alanını da okuyamaz.
+- Kayıt sahipliğini (bir öğrencinin yalnızca kendi kayıtları) uygulama oturum üzerinden denetler. Bunun nedeni, MySQL'de satır düzeyinde güvenlik olmamasıdır.
+- Katalogda bağlı şubesi olan dersin silinmesi ve kredisinin değiştirilmesi engellenir. Böylece geçmiş transkript ve AGNO korunur.

@@ -9,12 +9,13 @@ from functools import wraps
 from flask import (
     Flask, abort, flash, g, redirect, render_template, request, session, url_for,
 )
-from mysql.connector import Error
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import academic, reports
 from .catalog import CATALOG, save_catalog
-from .db import CURRENT_TERM, RuleError, close_connection, one, query, transaction
+from .db import (
+    CURRENT_TERM, DatabaseError, RuleError, activate_role, close_connection, error_code, one, query, transaction,
+)
 
 
 NAV = {
@@ -47,7 +48,7 @@ def mutate(operation, *args):
     except RuleError as error:
         flash(str(error), "error")
         return False
-    except Error as error:
+    except DatabaseError as error:
         messages = {
             1062: "Bu değerle bir kayıt zaten var.",
             1205: "İşlem zaman aşımına uğradı. Tekrar deneyin.",
@@ -59,9 +60,10 @@ def mutate(operation, *args):
             1264: "Sayı izin verilen aralığın dışında.",
             3819: "Girilen değerler veritabanı kısıtlarını karşılamıyor.",
         }
-        if error.errno not in messages:
+        code = error_code(error)
+        if code not in messages:
             raise
-        flash(messages[error.errno], "error")
+        flash(messages[code], "error")
         return False
     flash("İşlem kaydedildi.", "success")
     return True
@@ -74,9 +76,9 @@ def table(title, rows, **context):
 def set_password(user_id, current, new):
     academic.require(8 <= len(new) <= 128, "Yeni şifre 8–128 karakter olmalıdır.")
     with transaction() as cursor:
-        user = one(cursor, "SELECT password_hash FROM AppUser WHERE user_id = %s FOR UPDATE", (user_id,))
+        user = one(cursor, "SELECT password_hash FROM AppUser WHERE user_id = ? FOR UPDATE", (user_id,))
         academic.require(user and check_password_hash(user["password_hash"], current), "Mevcut şifre yanlış.")
-        cursor.execute("UPDATE AppUser SET password_hash = %s WHERE user_id = %s",
+        cursor.execute("UPDATE AppUser SET password_hash = ? WHERE user_id = ?",
                        (generate_password_hash(new), user_id))
 
 
@@ -84,7 +86,7 @@ def update_profile(person_id, form):
     first, last, email, phone = (form.get(key, "").strip() for key in ("first_name", "last_name", "email", "phone"))
     academic.require(first and last and "@" in email, "Ad, soyad ve geçerli e-posta gerekli.")
     with transaction() as cursor:
-        cursor.execute("UPDATE Person SET first_name=%s, last_name=%s, email=%s, phone=%s WHERE person_id=%s",
+        cursor.execute("UPDATE Person SET first_name=?, last_name=?, email=?, phone=? WHERE person_id=?",
                        (first, last, email, phone or None, person_id))
 
 
@@ -98,9 +100,9 @@ def create_user(form):
     with transaction() as cursor:
         if role in ("student", "instructor"):
             subtype = "Student" if role == "student" else "Instructor"
-            academic.require(one(cursor, f"SELECT 1 FROM {subtype} WHERE person_id=%s", (person_id,)),
+            academic.require(one(cursor, f"SELECT 1 FROM {subtype} WHERE person_id=?", (person_id,)),
                              "Kişinin akademik kaydı seçilen role uygun değil.")
-        cursor.execute("INSERT INTO AppUser (person_id, username, password_hash, role) VALUES (%s,%s,%s,%s)",
+        cursor.execute("INSERT INTO AppUser (person_id, username, password_hash, role) VALUES (?,?,?,?)",
                        (person_id, username, generate_password_hash(password), role))
 
 
@@ -112,9 +114,9 @@ def create_app(test_config=None):
         "user": os.getenv("UBS_DB_USER", "ubs_app"),
         "password": os.getenv("UBS_DB_PASSWORD", ""),
         "database": os.getenv("UBS_DB_NAME", "ubs"),
+        "socket": os.getenv("UBS_DB_SOCKET"),
+        "driver": os.getenv("UBS_ODBC_DRIVER"),
     }
-    if os.getenv("UBS_DB_SOCKET"):
-        database["unix_socket"] = os.environ["UBS_DB_SOCKET"]
     app.config.update(
         SECRET_KEY=os.getenv("UBS_SECRET_KEY") or secrets.token_hex(32), DATABASE=database,
         SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
@@ -139,18 +141,21 @@ def create_app(test_config=None):
         if user_id:
             users = query("""
                 SELECT u.user_id, u.person_id, u.role, p.first_name, p.last_name
-                FROM AppUser u JOIN Person p USING (person_id) WHERE u.user_id = %s
+                FROM AppUser u JOIN Person p USING (person_id) WHERE u.user_id = ?
             """, (user_id,))
             g.user = users[0] if users else None
+            if g.user:
+                activate_role(g.user["role"])
 
     @app.context_processor
     def navigation():
         user = g.get("user")
         return {"nav": NAV[user["role"]] if user else (), "csrf": session.get("csrf")}
 
-    @app.errorhandler(Error)
+    @app.errorhandler(DatabaseError)
     def database_error(error):
-        app.logger.error("Veritabanı işlemi başarısız (%s / %s)", error.errno, error.sqlstate)
+        app.logger.error("Veritabanı işlemi başarısız (%s / %s): %s", error_code(error), error.args[0],
+                         str(error.args[-1]).split("; [", 1)[0])
         return render_template("error.html", title="Veritabanına erişilemedi",
                                message="İşlem tamamlanamadı. Daha sonra tekrar deneyin."), 503
 
@@ -176,7 +181,7 @@ def create_app(test_config=None):
         if request.method == "POST":
             username = request.form.get("username", "").strip()
             password = request.form.get("password", "")
-            users = query("SELECT user_id, password_hash FROM AppUser WHERE username=%s", (username,))
+            users = query("SELECT user_id, password_hash FROM AppUser WHERE username=?", (username,))
             if users and check_password_hash(users[0]["password_hash"], password):
                 session.clear()
                 session["user_id"] = users[0]["user_id"]
@@ -210,9 +215,9 @@ def create_app(test_config=None):
                 e.status, s.enrolled_count < s.quota AS available
             FROM Section s JOIN Course c USING (course_id)
             LEFT JOIN Person p ON p.person_id = s.instructor_id
-            LEFT JOIN Enrollment e ON e.section_id = s.section_id AND e.student_id = %s
+            LEFT JOIN Enrollment e ON e.section_id = s.section_id AND e.student_id = ?
             WHERE s.semester_id = ({CURRENT_TERM}) AND (e.enrollment_id IS NOT NULL OR
-                (c.code LIKE CONCAT('%%', %s, '%%') OR c.name LIKE CONCAT('%%', %s, '%%')))
+                (c.code LIKE CONCAT('%', ?, '%') OR c.name LIKE CONCAT('%', ?, '%')))
             ORDER BY e.enrollment_id IS NULL, c.code, s.section_no LIMIT 150
         """, (g.user["person_id"], search, search))
         return table("Ders Kaydı", rows, mode="register", search=search)
@@ -236,7 +241,7 @@ def create_app(test_config=None):
                    CONCAT(r.building, ' ', r.room_no) AS Derslik
             FROM Enrollment e JOIN Section s USING (section_id) JOIN Course c USING (course_id)
             JOIN ScheduleSlot x USING (section_id) JOIN Classroom r USING (room_id)
-            WHERE e.student_id=%s AND s.semester_id=({CURRENT_TERM}) AND e.status IN ('APPROVED','COMPLETED')
+            WHERE e.student_id=? AND s.semester_id=({CURRENT_TERM}) AND e.status IN ('APPROVED','COMPLETED')
             ORDER BY x.day_of_week, x.start_time, c.code
         """, (g.user["person_id"],))
         return table("Ders Programım", rows)
@@ -245,14 +250,12 @@ def create_app(test_config=None):
     @role_required("student")
     def transcript():
         student_id = g.user["person_id"]
-        gpa = query("SELECT gpa FROM Student WHERE person_id=%s", (student_id,))
+        gpa = query("SELECT gpa FROM Student WHERE person_id=?", (student_id,))
         rows = query("""
-            SELECT CONCAT(m.year, ' ', m.term) AS Dönem, c.code AS Kod, c.name AS Ders,
-                   c.credits AS Kredi, e.midterm AS Vize, e.final AS Final, e.letter_grade AS `Harf notu`
-            FROM Enrollment e JOIN Section s USING (section_id) JOIN Course c USING (course_id)
-            JOIN Semester m USING (semester_id)
-            WHERE e.student_id=%s AND e.status='COMPLETED'
-            ORDER BY m.start_date DESC, c.code
+            SELECT CONCAT(year, ' ', term) AS Dönem, code AS Kod, course_name AS Ders,
+                   credits AS Kredi, midterm AS Vize, final AS Final, letter_grade AS `Harf notu`
+            FROM v_transcript WHERE student_id=?
+            ORDER BY start_date DESC, code
         """, (student_id,))
         return table("Transkript", rows, gpa=gpa[0]["gpa"] if gpa else None, mode="transcript")
 
@@ -260,15 +263,13 @@ def create_app(test_config=None):
     @role_required("student")
     def attendance():
         rows = query(f"""
-            SELECT c.code AS Kod, c.name AS Ders, COUNT(a.attendance_id) AS Yoklama,
-                   COALESCE(SUM(a.is_present=0), 0) AS Devamsızlık,
-                   ROUND(100*(1-AVG(a.is_present)), 1) AS `Devamsızlık (%)`,
-                   CASE WHEN COUNT(a.attendance_id)=0 THEN 'Yoklama girilmedi'
-                        WHEN AVG(a.is_present)<0.7 THEN 'Riskli' ELSE 'Normal' END AS Durum
-            FROM Enrollment e JOIN Section s USING (section_id) JOIN Course c USING (course_id)
-            LEFT JOIN Attendance a USING (enrollment_id)
-            WHERE e.student_id=%s AND s.semester_id=({CURRENT_TERM}) AND e.status IN ('APPROVED','COMPLETED')
-            GROUP BY c.course_id, c.code, c.name ORDER BY c.code
+            SELECT code AS Kod, course_name AS Ders, sessions AS Yoklama, absences AS Devamsızlık,
+                   absence_pct AS `Devamsızlık (%)`,
+                   CASE WHEN sessions=0 THEN 'Yoklama girilmedi'
+                        WHEN absences > 0.3*sessions THEN 'Riskli' ELSE 'Normal' END AS Durum
+            FROM v_attendance_summary
+            WHERE student_id=? AND semester_id=({CURRENT_TERM}) AND status IN ('APPROVED','COMPLETED')
+            ORDER BY code
         """, (g.user["person_id"],))
         return table("Devamsızlık Durumu", rows)
 
@@ -283,7 +284,7 @@ def create_app(test_config=None):
             SELECT p.first_name, p.last_name, p.email, p.phone, p.birth_date, s.student_no, d.name AS department,
                    CONCAT(a.first_name, ' ', a.last_name) AS advisor
             FROM Person p JOIN Student s USING (person_id) JOIN Department d USING (dept_id)
-            LEFT JOIN Person a ON a.person_id=s.advisor_id WHERE p.person_id=%s
+            LEFT JOIN Person a ON a.person_id=s.advisor_id WHERE p.person_id=?
         """, (person_id,))
         if not rows:
             abort(404)
@@ -296,7 +297,7 @@ def create_app(test_config=None):
             SELECT s.section_id, CONCAT(m.year, ' ', m.term) AS Dönem, c.code AS Kod, c.name AS Ders,
                    s.section_no AS Şube, s.enrolled_count AS Kayıtlı, s.quota AS Kontenjan
             FROM Section s JOIN Course c USING (course_id) JOIN Semester m USING (semester_id)
-            WHERE s.instructor_id=%s ORDER BY m.start_date DESC, c.code, s.section_no
+            WHERE s.instructor_id=? ORDER BY m.start_date DESC, c.code, s.section_no
         """, (g.user["person_id"],))
         return table("Derslerim", rows, mode="teaching")
 
@@ -306,7 +307,7 @@ def create_app(test_config=None):
         sections = query("""
             SELECT c.code, c.name, s.section_no, s.instructor_id, m.start_date, m.end_date, CURRENT_DATE AS today
             FROM Section s JOIN Course c USING (course_id) JOIN Semester m USING (semester_id)
-            WHERE s.section_id=%s
+            WHERE s.section_id=?
         """, (section_id,))
         if not sections or sections[0]["instructor_id"] != g.user["person_id"]:
             abort(404)
@@ -317,19 +318,20 @@ def create_app(test_config=None):
         except ValueError:
             abort(400)
         rows = query("""
-            SELECT e.enrollment_id, x.student_no, p.first_name, p.last_name, e.status,
-                   e.midterm, e.final, e.letter_grade, a.is_present
-            FROM Enrollment e JOIN Student x ON x.person_id=e.student_id JOIN Person p ON p.person_id=e.student_id
-            JOIN Section s ON s.section_id=e.section_id
-            LEFT JOIN Attendance a ON a.enrollment_id=e.enrollment_id AND a.att_date=%s
-            WHERE e.section_id=%s AND s.instructor_id=%s AND e.status IN ('PENDING','APPROVED','COMPLETED')
-            ORDER BY x.student_no
+            SELECT r.enrollment_id, r.student_no, r.first_name, r.last_name, r.status,
+                   r.midterm, r.final, r.letter_grade, a.is_present
+            FROM v_section_roster r
+            LEFT JOIN Attendance a ON a.enrollment_id=r.enrollment_id AND a.att_date=?
+            WHERE r.section_id=? AND r.instructor_id=?
+            ORDER BY r.student_no
         """, (day, section_id, g.user["person_id"]))
         if request.args.get("format") == "csv":
             buffer = io.StringIO()
             writer = csv.writer(buffer)
             writer.writerow(("Öğrenci No", "Ad", "Soyad", "Durum", "Vize", "Final", "Harf Notu"))
+            labels = {"PENDING": "Onay bekliyor", "APPROVED": "Onaylandı", "COMPLETED": "Tamamlandı"}
             for row in rows:
+                row = dict(row, status=labels.get(row["status"], row["status"]))
                 values = (row[key] for key in ("student_no", "first_name", "last_name", "status", "midterm", "final", "letter_grade"))
                 writer.writerow("'" + value if isinstance(value, str) and value.lstrip().startswith(
                     ("=", "+", "-", "@", "\t", "\r", "\n")) else value for value in values)
@@ -367,7 +369,7 @@ def create_app(test_config=None):
                    c.code AS Kod, c.name AS Ders, s.section_no AS Şube
             FROM Enrollment e JOIN Student x ON x.person_id=e.student_id JOIN Person p ON p.person_id=e.student_id
             JOIN Section s USING (section_id) JOIN Course c USING (course_id)
-            WHERE x.advisor_id=%s AND e.status='PENDING' AND s.semester_id=({CURRENT_TERM})
+            WHERE x.advisor_id=? AND e.status='PENDING' AND s.semester_id=({CURRENT_TERM})
             ORDER BY x.student_no, c.code
         """, (g.user["person_id"],))
         return table("Danışmanlık", rows, mode="advising")
@@ -399,10 +401,10 @@ def create_app(test_config=None):
                 abort(400)
             if mutate(save_catalog, key, edit_id, action, request.form):
                 return redirect(url_for("catalog", key=key, page=page))
-        rows = query(f"SELECT * FROM {model} ORDER BY {pk} LIMIT 51 OFFSET %s", ((page - 1) * 50,))
+        rows = query(f"SELECT * FROM {model} ORDER BY {pk} LIMIT 51 OFFSET ?", ((page - 1) * 50,))
         edit = {}
         if edit_id is not None:
-            records = query(f"SELECT * FROM {model} WHERE {pk}=%s", (edit_id,))
+            records = query(f"SELECT * FROM {model} WHERE {pk}=?", (edit_id,))
             if not records:
                 abort(404)
             edit = records[0]
@@ -420,11 +422,13 @@ def create_app(test_config=None):
         search = request.args.get("q", "").strip()[:120]
         rows = query("""
             SELECT p.person_id AS `Kişi ID`, CONCAT(p.first_name, ' ', p.last_name) AS Ad,
-                   p.email AS Eposta, u.username AS Kullanıcı, u.role AS Rol,
+                   p.email AS `E-posta`, u.username AS Kullanıcı,
+                   CASE u.role WHEN 'student' THEN 'Öğrenci' WHEN 'instructor' THEN 'Öğretim elemanı'
+                               WHEN 'admin' THEN 'Yönetici' END AS Rol,
                    s.student_no AS `Öğrenci no`, i.title AS Unvan
             FROM Person p LEFT JOIN AppUser u USING (person_id)
             LEFT JOIN Student s USING (person_id) LEFT JOIN Instructor i USING (person_id)
-            WHERE p.last_name LIKE CONCAT(%s, '%%') OR (p.person_id=%s AND %s <> '')
+            WHERE p.last_name LIKE CONCAT(?, '%') OR (p.person_id=? AND ? <> '')
             ORDER BY p.last_name, p.first_name LIMIT 100
         """, (search, int(search) if search.isascii() and search.isdigit() and len(search) <= 10 else 0, search))
         return table("Kullanıcı Yönetimi", rows, mode="users", search=search)
@@ -438,7 +442,7 @@ def create_app(test_config=None):
         student_no = request.args.get("student", "").strip()[:9]
         rows, semesters, departments, semester, department = reports.results(
             key, request.args.get("semester", type=int), request.args.get("department", type=int), student_no)
-        return table(reports.REPORTS[key], rows, mode="reports", report=key, reports=reports.REPORTS,
+        return table(f"{key} · {reports.REPORTS[key]}", rows, mode="reports", report=key, reports=reports.REPORTS,
                      semesters=semesters, departments=departments, semester=semester, department=department,
                      student_no=student_no)
 

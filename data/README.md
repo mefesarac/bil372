@@ -66,18 +66,24 @@ Uygulama tarafındaki (transaction) mantıkla aynı kabullerin kullanılması ge
 - Önkoşul ilişkileri yalnızca aynı bölümde alt seviyeden üst seviyeye kurulur (döngü yok). Geçmiş kayıtlar önkoşul
   kuralına uyacak şekilde üretilmez; önkoşul kontrolü yeni kayıtlarda uygulama tarafından yapılır.
 - Ders programında aynı derslik aynı dönemde aynı saatte iki şubeye verilmez.
+- Bir öğrencinin aynı dönemde `REJECTED`/`DROPPED` olmayan şubelerinin ders saatleri çakışmaz. Uygulama da yeni
+  kayıtta aynı kontrolü yapar.
 
 ## Yükleme yöntemi karşılaştırması
 
-`python3 data/load_data.py --compare` (Enrollment'ın 20.000 satırı; test: MariaDB 11.8, yerel SSD):
+`python data/load_data.py --compare` komutu Enrollment'ın ilk 20.000 satırını her yöntemle yükler. Ortam: MySQL 8.4.11, Windows 11, Intel Core i7-14700HX, NVMe SSD.
 
 | Yöntem | Süre | Hızlanma |
 |---|---:|---:|
-| Tekli INSERT, her satırda COMMIT | 1,77 sn | ×1,0 |
-| Tekli INSERT, tek transaction | 1,39 sn | ×1,3 |
-| `executemany` (5.000'lik paketler) | 0,26 sn | ×6,9 |
-| `LOAD DATA LOCAL INFILE` | 0,11 sn | ×16,4 |
-| `LOAD DATA LOCAL INFILE` + FK/UNIQUE kontrolleri kapalı | 0,07 sn | ×25,0 |
+| Tekli INSERT, her satırda COMMIT | 58,5 sn | ×1,0 |
+| Tekli INSERT, tek transaction | 95,0 sn | ×0,6 |
+| `executemany` (5.000'lik paketler) | 0,48 sn | ×123 |
+| `executemany` + FK/UNIQUE kontrolleri kapalı | 0,46 sn | ×127 |
+| `LOAD DATA LOCAL INFILE` | 0,31 sn | ×190 |
+| `LOAD DATA LOCAL INFILE` + FK/UNIQUE kontrolleri kapalı | 0,36 sn | ×162 |
 
-Tüm veri (1,6M satır) `LOAD DATA` ile ~4 sn, `executemany` ile ~14 sn'de yüklenir. Final raporu için ölçümleri
-MySQL 8.0 üzerinde tekrar alın.
+- Tekli INSERT ile saniyede yalnızca 200–350 satır yükleniyor. Bu ortamda zamanın çoğu, her satır için sunucuya ayrı istek gönderilip yanıt beklenmesine gidiyor. Tek transaction kullanmak COMMIT maliyetini kaldırıyor ama bu bekleme sürüyor. Bu nedenle tek transaction'lı ölçüm tekrarlarda dalgalanabiliyor.
+- Toplu yöntemler (`executemany`, `LOAD DATA`) bu beklemeyi binlerce satıra yayıyor.
+- 20 bin satırda kontrolleri kapatmanın etkisi ölçüm hatası düzeyinde kalıyor.
+
+Tüm veri (1,6M satır) `executemany` ile 22,5 sn, `LOAD DATA LOCAL INFILE` ile 16,6 sn'de yükleniyor. Bu sürelere `ANALYZE TABLE` dahil değildir.

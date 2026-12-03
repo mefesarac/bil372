@@ -30,39 +30,48 @@ kullanıcı arama için.
 
 ## Ölçüm özeti
 
-320 bin Enrollment ve 1,24 milyon Attendance satırıyla, 5 tekrarın medyanı (MariaDB 11.8 test sunucusu;
-ayrıntılar `RESULTS.md`'de):
+Ölçüm ortamı:
+
+- Veri hacmi: 323 bin Enrollment ve 1,24 milyon Attendance satırı (`generate_data.py` varsayılan ölçek, `--seed 42`).
+- Sunucu: MySQL 8.4.11, varsayılan ayarlar.
+- Donanım: Windows 11, Intel Core i7-14700HX, 16 GB RAM, NVMe SSD.
+- Her süre, bir ısınma turundan sonra 5 tekrarın medyanıdır. Planlar ve `EXPLAIN ANALYZE` ağaçları `RESULTS.md` dosyasındadır.
 
 | Senaryo | İndekssiz | İndeksli | Hızlanma |
 |---|---:|---:|---:|
-| S1 Transkript | 199 ms | 0,38 ms | ×520 |
-| S2 Şube öğrenci listesi | 13,8 ms | 0,65 ms | ×21 |
-| S5 Öğrencinin devamsızlığı (1,2M satır) | 209 ms | 0,16 ms | ×1300 |
-| S6 Devamsızlık raporu (UNIQUE → kapsayan indeks) | 272 ms | 134 ms | ×2,0 |
-| S7 Başarısızlık oranı raporu | 68 ms | 15 ms | ×4,4 |
-| S8 Bölüm bazlı AGNO raporu | 11,5 ms | 6,0 ms | ×1,9 |
-| S9 Derslerim (bileşik indeks) | 0,59 ms | 0,13 ms | ×4,4 |
-| S10 Soyada göre kişi arama | 3,0 ms | 0,20 ms | ×15 |
-| S11 Bölüm ortalaması alt sorgusu | 74 ms | 9,6 ms | ×7,7 |
-| S12 Doluluk: `COUNT(Enrollment)` → `enrolled_count` | 71 ms | 3,7 ms | ×19 |
+| S1 Transkript | 49,7 ms | 0,36 ms | ×137 |
+| S2 Şube öğrenci listesi | 41,2 ms | 0,98 ms | ×42 |
+| S5 Öğrencinin devamsızlığı (1,2M satır) | 237 ms | 0,21 ms | ×1150 |
+| S6 Devamsızlık raporu (UNIQUE → kapsayan indeks) | 360 ms | 160 ms | ×2,3 |
+| S7 Başarısızlık oranı raporu | 86,7 ms | 19,8 ms | ×4,4 |
+| S8 Bölüm bazlı AGNO raporu | 11,8 ms | 5,2 ms | ×2,3 |
+| S9 Derslerim (bileşik indeks) | 0,87 ms | 0,21 ms | ×4,2 |
+| S10 Soyada göre kişi arama | 3,5 ms | 0,25 ms | ×14 |
+| S11 Bölüm ortalaması: ilişkili alt sorgu (indekssiz → indeksli) | 12 988 ms | 516 ms | ×25 |
+| S11 aynı sorgu türetilmiş tablo ile (JOIN) | 12 988 ms | 8,3 ms | ×1560 |
+| S12 Doluluk: `COUNT(Enrollment)` → `enrolled_count` | 89,4 ms | 4,5 ms | ×20 |
 
 Çıkarımlar:
 
-- En büyük kazanç seçici aramalarda (S1, S5): tam tablo taraması yerine birkaç satırlık indeks erişimi.
-- Kapsayan indeksler (S6, S7, S8) gereken sütunlar indekste olduğu için tabloya geri dönmeyi ortadan kaldırıyor
-  (EXPLAIN'de `Using index`).
-- S11'de ilişkili alt sorgu ile türetilmiş tablo yaklaşık aynı sürede çalışıyor. Asıl fark `dept_id` indeksinden geliyor.
-- S12, `Section.enrolled_count` denormalizasyonunun (Ara Rapor 3.4) rapor sorgusunu 19 kat hızlandırdığını gösteriyor.
-  Bedeli, kayıt transaction'ında bu alanın güncel tutulması.
+- En büyük kazanç seçici aramalarda görülüyor (S1, S5). Tam tablo taraması yerine birkaç satırlık indeks erişimi yapılıyor.
+- Kapsayan indekslerde (S6, S7, S8) gereken sütunlar indekste bulunuyor. Bu yüzden tabloya geri dönülmüyor (EXPLAIN'de `Using index`).
+- S11'de `dept_id` indeksi ilişkili alt sorguyu 25 kat hızlandırıyor. Buna rağmen MySQL 8.4 alt sorguyu her öğrenci için yeniden çalıştırıyor. Aynı sonucu veren türetilmiş tablo (JOIN) yazımı ise bölüm ortalamalarını bir kez hesaplıyor ve 60 kat daha hızlı. Uygulamadaki D3 raporu bu nedenle `queries.sql` dosyasındaki türetilmiş tablo biçimini (b) çalıştırıyor.
+- S12'de rapor sorgusu, `Section.enrolled_count` denormalizasyonu (Ara Rapor 3.4) sayesinde 20 kat hızlanıyor. Bedeli, kayıt transaction'ında bu alanın güncel tutulması.
 
-## Final raporu için
+## Görünümler
 
-Proje MySQL 8.0 hedefliyor. Ölçümleri MySQL 8.0'da tekrar alın:
+`schemas/relational/views.sql` içindeki görünümler aynı veride ölçüldü (`EXPLAIN ANALYZE`):
 
-```bash
-mysql -u root -p ubs < optimization/indexes.sql
-python3 optimization/benchmark.py --user root --password '...'   # RESULTS.md yeniden yazılır
+- `v_transcript` bir öğrenci için 0,13 ms sürüyor. MySQL bu görünümü ana sorguyla birleştiriyor (merge).
+- `v_section_roster` bir şube için 11 ms sürüyor.
+- `v_attendance_summary` `GROUP BY` içerdiği için ayrı bir tabloya yazılıyor (materialize). MySQL, `student_id` koşulunu bu tablonun içine taşıyor (derived condition pushdown). Bu sayede bir öğrenci için yalnızca 28 satır gruplanıyor ve sorgu 3,7 ms sürüyor.
+- R4 raporunu üreten `v_instructor_load` 1,4 ms sürüyor.
+
+## Ölçümü tekrarlama
+
+```powershell
+mysql -u root -p ubs -e "source optimization/indexes.sql"
+python optimization/benchmark.py --user root --password ...   # RESULTS.md yeniden yazılır
 ```
 
-MySQL 8.0.18+ sürümünde `RESULTS.md`'ye her varyantın `EXPLAIN ANALYZE` ağacı eklenir. Tek bir senaryo için
-`--only S5,S6` kullanılabilir.
+Tek bir senaryo için `--only S5,S6` kullanılabilir.

@@ -24,7 +24,7 @@ CATALOG = {
     )),
     "semester": ("Dönemler", "Semester", "semester_id", (
         ("year", "Yıl", "number", None),
-        ("term", "Dönem (GUZ, BAHAR, YAZ)", "text", None),
+        ("term", "Dönem (GÜZ, BAHAR, YAZ)", "text", None),
         ("start_date", "Başlangıç", "date", None),
         ("end_date", "Bitiş", "date", None),
     )),
@@ -48,22 +48,24 @@ def save_catalog(key, record_id, action, form):
         if record_id is not None:
             record = (
                 lock_section(cursor, record_id) if key == "section"
-                else one(cursor, f"SELECT * FROM {table} WHERE {pk} = %s FOR UPDATE", (record_id,))
+                else one(cursor, f"SELECT * FROM {table} WHERE {pk} = ? FOR UPDATE", (record_id,))
             )
             require(record, "Kayıt bulunamadı.")
 
         if action == "delete":
             require(record and key != "section", "Bu kayıt silinemez.")
             if key == "course":
-                require(not one(cursor, "SELECT 1 FROM Section WHERE course_id = %s LIMIT 1", (record_id,)),
+                require(not one(cursor, "SELECT 1 FROM Section WHERE course_id = ? LIMIT 1", (record_id,)),
                         "Şubesi olan ders silinemez.")
-            cursor.execute(f"DELETE FROM {table} WHERE {pk} = %s", (record_id,))
+            cursor.execute(f"DELETE FROM {table} WHERE {pk} = ?", (record_id,))
             return
 
         columns = [field[0] for field in fields]
         values = []
         for column, label, kind, _ in fields:
             value = form.get(column, "").strip()
+            if column == "term":
+                value = value.upper().replace("GUZ", "GÜZ")
             require(value or kind == "optional", f"{label} alanı zorunlu.")
             if kind in ("number", "select", "optional") and value:
                 try:
@@ -74,20 +76,20 @@ def save_catalog(key, record_id, action, form):
             values.append(value or None)
 
         if not record:
-            placeholders = ", ".join(["%s"] * len(columns))
+            placeholders = ", ".join(["?"] * len(columns))
             cursor.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})", tuple(values))
             return
 
         changes = dict(zip(columns, values))
         if key == "course" and changes["credits"] != record["credits"]:
-            require(not one(cursor, "SELECT 1 FROM Section WHERE course_id = %s LIMIT 1", (record_id,)),
+            require(not one(cursor, "SELECT 1 FROM Section WHERE course_id = ? LIMIT 1", (record_id,)),
                     "Şubesi olan dersin kredisi değiştirilemez.")
         if key == "section":
             require(changes["quota"] >= record["enrolled_count"], "Kontenjan mevcut kayıt sayısından az olamaz.")
             if any(changes[field] != record[field] for field in ("course_id", "semester_id")):
-                require(not one(cursor, "SELECT 1 FROM Enrollment WHERE section_id = %s LIMIT 1", (record_id,)),
+                require(not one(cursor, "SELECT 1 FROM Enrollment WHERE section_id = ? LIMIT 1", (record_id,)),
                         "Kaydı olan şubenin dersi veya dönemi değiştirilemez.")
-                require(not one(cursor, "SELECT 1 FROM ScheduleSlot WHERE section_id = %s LIMIT 1", (record_id,)),
+                require(not one(cursor, "SELECT 1 FROM ScheduleSlot WHERE section_id = ? LIMIT 1", (record_id,)),
                         "Programı olan şubenin dersi veya dönemi değiştirilemez.")
-        assignments = ", ".join(f"{column} = %s" for column in columns)
-        cursor.execute(f"UPDATE {table} SET {assignments} WHERE {pk} = %s", (*values, record_id))
+        assignments = ", ".join(f"{column} = ?" for column in columns)
+        cursor.execute(f"UPDATE {table} SET {assignments} WHERE {pk} = ?", (*values, record_id))

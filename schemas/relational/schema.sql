@@ -89,7 +89,8 @@ CREATE TABLE Semester (
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
     UNIQUE (year, term),
-    CHECK (term IN ('GUZ', 'BAHAR', 'YAZ')),
+    -- Binary collation: the default accent-insensitive collation would also accept 'GUZ'.
+    CHECK (term COLLATE utf8mb4_bin IN ('GÜZ', 'BAHAR', 'YAZ')),
     CHECK (start_date < end_date)
 ) ENGINE=InnoDB;
 

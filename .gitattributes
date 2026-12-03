@@ -1,0 +1,2 @@
+# Kabuk betikleri Windows klonlarında da LF kalmalı (bash CRLF ile çalışmaz).
+*.sh text eol=lf

@@ -20,12 +20,14 @@ bir seçenek dosyasıyla, Python betiklerine ortam değişkeniyle aktarılır.
 
 Gerekenler: mysql komut satırı istemcisi ve
   pip install -r app/requirements.txt -r data/requirements.txt
+Linux ve macOS'ta setup_db.sh bu önkoşulları denetler, .venv'i hazırlar ve bu betiği çalıştırır.
 """
 
 import argparse
 import getpass
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,17 +47,63 @@ def step(text):
     print(f"\n==> {text}", flush=True)
 
 
+MYSQL_LOCATIONS = (
+    r"C:\Program Files\MySQL\MySQL Server *\bin\mysql.exe",  # Windows installer
+    "/opt/homebrew/opt/mysql-client/bin/mysql",               # Homebrew (Apple silicon), keg-only
+    "/usr/local/opt/mysql-client/bin/mysql",                  # Homebrew (Intel), keg-only
+    "/usr/local/mysql/bin/mysql",                             # MySQL macOS/Linux generic package
+)
+
+PACKAGE_HINT = """
+  Debian/Ubuntu: sudo apt-get install mysql-client
+  Fedora/RHEL:   sudo dnf install mysql
+  macOS:         brew install mysql-client"""
+
+
 def find_mysql(explicit):
     if explicit:
         return explicit
     found = shutil.which("mysql")
     if found:
         return found
-    # Windows installer default: C:\Program Files\MySQL\MySQL Server 8.x\bin
-    candidates = sorted(glob.glob(r"C:\Program Files\MySQL\MySQL Server *\bin\mysql.exe"), reverse=True)
-    if candidates:
-        return candidates[0]
-    raise SetupError("mysql istemcisi bulunamadı. PATH'e ekleyin veya --mysql ile yolunu verin.")
+    for pattern in MYSQL_LOCATIONS:
+        candidates = sorted(glob.glob(pattern), reverse=True)
+        if candidates:
+            return candidates[0]
+    hint = "" if os.name == "nt" else PACKAGE_HINT
+    raise SetupError(f"mysql istemcisi bulunamadı. PATH'e ekleyin veya --mysql ile yolunu verin.{hint}")
+
+
+def connection_hint(message):
+    """Adds the usual fix for login errors that are common on Linux installations."""
+    if "1698" in message:
+        return message + """
+
+Ubuntu/Debian'ın mysql-server paketinde root hesabı parolayla değil, işletim sistemi
+kullanıcısıyla (auth_socket) doğrulanır. Kurulum için parolalı bir yönetici hesabı açın:
+  sudo mysql
+  mysql> CREATE USER 'ubs_setup'@'127.0.0.1' IDENTIFIED BY 'güçlü-bir-parola';
+  mysql> GRANT ALL PRIVILEGES ON *.* TO 'ubs_setup'@'127.0.0.1' WITH GRANT OPTION;
+Ardından kurulumu bu hesapla çalıştırın:  --root-user ubs_setup"""
+    if "2059" in message or "caching_sha2_password" in message:
+        return message + """
+
+Bu mysql istemcisi MySQL 8'in caching_sha2_password doğrulamasını desteklemiyor (çoğunlukla
+MariaDB istemcisi). MySQL'in kendi istemcisini kurun:""" + PACKAGE_HINT
+    if "2002" in message or "2003" in message:
+        return message + "\n\nMySQL sunucusu çalışmıyor olabilir veya --host/--port yanlış."
+    return message
+
+
+def check_server(version):
+    # Debian's default "mysql" packages install MariaDB, which lacks parts of security.sql
+    # (REVOKE IF EXISTS, SET DEFAULT ROLE ... TO) and MySQL's CHECK/collation behaviour.
+    if "mariadb" in version.lower():
+        raise SetupError("Sunucu MariaDB. Proje MySQL 8.0.16 veya üstünü gerektirir "
+                         "(rol ve CHECK davranışları farklı).")
+    numbers = tuple(int(part) for part in re.findall(r"\d+", version)[:3])
+    if numbers < (8, 0, 16):
+        raise SetupError(f"MySQL {version} eski. CHECK kısıtları için MySQL 8.0.16 veya üstü gerekli.")
 
 
 def sql_string(value):
@@ -101,6 +149,7 @@ class MySQL:
 
 def run_python(script, args, env_extra):
     env = dict(os.environ, PYTHONUTF8="1", **env_extra)
+    sys.stdout.flush()  # keep our messages ahead of the child's output when stdout is a pipe
     result = subprocess.run([sys.executable, os.path.join(ROOT, script), *args], env=env, cwd=ROOT)
     if result.returncode != 0:
         raise SetupError(f"{script} başarısız oldu (çıkış kodu {result.returncode}).")
@@ -126,8 +175,9 @@ def secret(env_name, prompt):
 
 
 def main():
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="UBS veritabanı kurulumu")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=3306)
@@ -146,11 +196,16 @@ def main():
     started = time.perf_counter()
     mysql = None
     try:
+        binary = find_mysql(a.mysql)
         root_password = secret("MYSQL_PWD", f"MySQL {a.root_user} parolası: ")
-        mysql = MySQL(find_mysql(a.mysql), a.host, a.port, a.root_user, root_password)
+        mysql = MySQL(binary, a.host, a.port, a.root_user, root_password)
         print(f"mysql istemcisi: {mysql.binary}")
-        version = mysql.run("SELECT VERSION();", batch=True).splitlines()[-1]
+        try:
+            version = mysql.run("SELECT VERSION();", batch=True).splitlines()[-1]
+        except SetupError as error:
+            raise SetupError(connection_hint(str(error))) from None
         print(f"Sunucu: MySQL {version} ({a.host}:{a.port})")
+        check_server(version)
 
         exists = mysql.run(f"SHOW DATABASES LIKE '{a.database}';", batch=True).strip()
         if exists and not a.yes:

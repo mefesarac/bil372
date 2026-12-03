@@ -193,8 +193,9 @@ def main():
     ap.add_argument("--compare-rows", type=int, default=20000)
     a = ap.parse_args()
 
+    # The C extension is faster, but not every platform's wheel ships it (e.g. Linux builds of 26.x).
     kw = dict(user=a.user, password=a.password, database=a.database,
-              allow_local_infile=True, charset="utf8mb4", use_pure=False)
+              allow_local_infile=True, charset="utf8mb4", use_pure=not mysql.connector.HAVE_CEXT)
     if a.socket:
         kw["unix_socket"] = a.socket
     else:

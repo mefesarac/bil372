@@ -37,6 +37,37 @@ Betik root parolasını ve `ubs_app` parolasını sorar. `ubs_app` hesabı yoksa
 
 `mysql` istemcisi PATH'te yoksa `C:\Program Files\MySQL\MySQL Server *\bin` klasöründe aranır. `MYSQL_PWD` ve `UBS_DB_PASSWORD` ortam değişkenleri tanımlıysa parolalar sorulmaz.
 
+### Linux ve macOS'ta tek komutla kurulum
+
+```bash
+bash setup_db.sh --run
+```
+
+`setup_db.sh` önce Python 3.10+, unixODBC ve MySQL Connector/ODBC sürücüsünü denetler. Ardından `.venv` sanal ortamını oluşturup paketleri kurar ve `setup_db.py`'yi aynı seçeneklerle çalıştırır (yukarıdaki tablo geçerlidir). Eksik bir şey varsa, kurulum komutunu dağıtıma göre (apt, dnf, brew) yazar. ODBC sürücüsü eksikse veritabanı yine kurulur, yalnızca `--run` reddedilir.
+
+Ubuntu 24.04 (WSL), MySQL 8.0.46 ve Connector/ODBC 26.10 ile test edildi. Gerekenler, Ubuntu/Debian örneğiyle:
+
+- MySQL 8.0.16+ sunucusu ve MySQL'in kendi istemcisi: `sudo apt-get install mysql-server mysql-client`. Debian'ın varsayılan `default-mysql-*` paketleri MariaDB kurar; MariaDB desteklenmez ve betik bunu algılayıp durur.
+- unixODBC: `sudo apt-get install unixodbc`
+- [MySQL Connector/ODBC](https://dev.mysql.com/downloads/connector/odbc/): MySQL APT deposundan `sudo apt-get install mysql-connector-odbc` veya indirilen paket. Sürücü `odbcinst -q -d` listesinde adı `MySQL ODBC … Unicode Driver` olarak görünmelidir. Başka bir adla kaydedildiyse `UBS_ODBC_DRIVER` ile verilir.
+
+Ubuntu/Debian'ın `mysql-server` paketinde `root` hesabı parolayla değil işletim sistemi kullanıcısıyla (`auth_socket`) doğrulanır. Bu durumda kurulum `ERROR 1698` verir. Bir kez parolalı bir yönetici hesabı açıp kurulumu onunla çalıştırın:
+
+```bash
+sudo mysql
+```
+
+```sql
+CREATE USER 'ubs_setup'@'127.0.0.1' IDENTIFIED BY 'güçlü-bir-parola';
+GRANT ALL PRIVILEGES ON *.* TO 'ubs_setup'@'127.0.0.1' WITH GRANT OPTION;
+```
+
+```bash
+bash setup_db.sh --root-user ubs_setup --run
+```
+
+Linux'ta MySQL tablo adlarında büyük-küçük harf ayrımı yapar (`lower_case_table_names=0`). Şema, betikler ve uygulama tablo adlarını her yerde aynı yazımla (`Enrollment`, `AppUser` …) kullanır. Aynı klasör WSL içinden kullanılıyorsa ve `.venv` Windows'a aitse, betik Linux için `.venv-linux` oluşturur.
+
 Elle kurmak isterseniz aşağıdaki adımları izleyin. `mysql` PATH'te yoksa önce şunu çalıştırın:
 
 ```powershell
@@ -87,7 +118,7 @@ python -m flask --app app.web run
 
 Arayüz [http://127.0.0.1:5000](http://127.0.0.1:5000) adresinde açılır. Varsayılan bağlantı ayarları `ubs_app@127.0.0.1:3306/ubs`. Gerekirse `UBS_DB_HOST`, `UBS_DB_PORT`, `UBS_DB_USER`, `UBS_DB_NAME`, `UBS_DB_SOCKET` ve `UBS_ODBC_DRIVER` ile değiştirilebilir. Birden çok uygulama sürecinde aynı güçlü `UBS_SECRET_KEY` değerini kullanın. HTTPS üzerinde `UBS_SECURE_COOKIE=1` ayarlayın.
 
-macOS veya Linux'ta aynı adımlar geçerlidir. Ortam değişkenleri `export` ile tanımlanır ve unixODBC ile MySQL Connector/ODBC kurulmalıdır.
+Elle kurulumda macOS ve Linux'ta da aynı adımlar geçerlidir. Ortam değişkenleri `export` ile tanımlanır (ör. `read -rs UBS_DB_PASSWORD && export UBS_DB_PASSWORD`). unixODBC ile MySQL Connector/ODBC kurulmalıdır.
 
 ## Demo
 
